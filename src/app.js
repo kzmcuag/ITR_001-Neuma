@@ -6,7 +6,8 @@ import { LiveAudioEngine } from './live-audio.js';
 import { studySegments, SAMPLE_MODELS } from './samples.js';
 import {fitModelCamera} from './model-view.js';
 import { axisNames, swapAssignment, parseDuration, frequency, eventFor, scanEvents, durationFromBeat, beatFromDuration,
-    defaultPitch, changePitch, parsePitch, pitchName } from './mapping.js';
+    defaultPitch, changePitch, parsePitch, pitchName, anchoredPitch, halfFromReferencePoints } from './mapping.js';
+import {makePitchRuler} from './pitch-ruler.js';
 
 const $ = id => document.getElementById(id);
 const status = text => $('status').textContent = text;
@@ -19,6 +20,26 @@ let sourceEdges=[],selectedLayers=new Set(),modelUnits='units';
 let rhinoWorker;
 let modelZUp=false;
 let duration = 60, pitch = defaultPitch(1), customPitch = false;
+let pitchMode='anchored', anchor=null, secondLevel=null, secondLabel=null, pickMode='reference';
+const ruler=makePitchRuler($('pitchDrawing'));
+const anchorByAxis=new Map();
+const pitchKey=()=>axisNames[axes.indexOf('PITCH')];
+function activePitch(){return pitchMode==='anchored'&&anchor?anchor:pitch;}
+function calibrate(level,hz,half){const k=pitchKey();return anchoredPitch(box.min[k],box.max[k],level,hz,half);}
+function defaultAnchor(base=pitch){return calibrate(box.min[pitchKey()],base.low,base.half);}
+function hzAt(coordinate){
+    const a=activePitch();
+    return frequency(coordinate,pitchMode==='anchored'&&anchor?anchor.level:box.min[pitchKey()],a.half,pitchMode==='anchored'&&anchor?anchor.hz:a.low);
+}
+function precise(n){return Number(n.toPrecision(9));}
+function nextPitch(hz){return pitchName(hz*2**(1/12));}
+function refreshRuler(){
+    if(!$('pitchDialog').open||!anchor)return;
+    ruler.set({edges,axes,box,anchor,second:secondLevel,secondLabel,expand:$('expandPitchDrawing').checked});
+    $('rulerAxes').textContent=axisNames[axes.indexOf('TIME')].toUpperCase()+' → time · '+pitchKey().toUpperCase()+' ↑ pitch';
+    $('rulerScale').textContent='1 semitone = '+precise(anchor.half)+' '+modelUnits;
+}
+
 let beatUnits=1,bpm=60,customBeat=false;
 let edges = [], box = new THREE.Box3(), events = [];
 let playing = false, offset = 0, started = 0, ctx, master, engine, analyser, audioTimer;
@@ -76,15 +97,31 @@ function syncTime(except=document.activeElement?.id){
 }
 
 function syncPitch(except) {
-    for (const key of ['half', 'low', 'high']) {
-        if (key !== except) $(key).value = Number(pitch[key].toPrecision(8));
-    }
-    $('lowNote').textContent = pitchName(pitch.low);
-    $('highNote').textContent = pitchName(pitch.high);
-    const center = Math.sqrt(pitch.low * pitch.high);
-    $('center').textContent = `Midpoint: ${pitchName(center)} / ${center.toFixed(3)} Hz`;
+    const anchored=pitchMode==='anchored', a=activePitch();
+    if(except!=='half')$('half').value=precise(a.half);
+    for(const key of ['low','high']) if(key!==except)$(key).value=precise(pitch[key]);
+    $('lowNote').textContent=pitchName(pitch.low);
+    $('highNote').textContent=pitchName(pitch.high);
+    const center=Math.sqrt(pitch.low*pitch.high);
+    $('center').textContent=`Midpoint: ${pitchName(center)} / ${center.toFixed(3)} Hz`;
     $('range').value=Number((12*Math.log2(pitch.high/pitch.low)).toFixed(4));
     $('halfUnits').textContent=modelUnits;
+    $('anchorControls').hidden=!anchored;
+    $('anchorReadout').hidden=!anchored;
+    $('autoPitchControls').hidden=anchored;
+    $('pickPitch').disabled=!anchor;
+    for(const [id,on] of [['pitchAnchorMode',anchored],['pitchAutoMode',!anchored]]){
+        $(id).classList.toggle('active',on);
+        $(id).setAttribute('aria-pressed',String(on));
+    }
+    if(anchor){
+        $('anchorCoordLabel').textContent=pitchKey().toUpperCase()+' level';
+        if(except!=='anchorCoord')$('anchorCoord').value=precise(anchor.level);
+        if(except!=='anchorNote')$('anchorNote').value=anchor.label??pitchName(anchor.hz);
+        $('anchorCoord').title='Coordinate in '+modelUnits;
+        $('mappedPitchRange').textContent='Mapped range: '+pitchName(anchor.low)+' – '+pitchName(anchor.high);
+    }
+    refreshRuler();
 }
 
 function makePlane() {
@@ -174,6 +211,7 @@ function installSegments(extracted,bounds,name,{units='units',layers=[],rhino=fa
     activeLines.frustumCulled = false;
     visual.add(activeLines);
     customPitch = false; pitch = defaultPitch(pitchSpan());
+    anchorByAxis.clear();anchor=defaultAnchor();secondLevel=secondLabel=null;
     $('model').textContent = `Model: ${name}`;
     $('model').title=name;
     $('stats').textContent = `${edges.length.toLocaleString()} edges`;
@@ -290,7 +328,6 @@ async function audio() {
 }
 function schedule(from) {
     silence();
-    const pk = axisNames[axes.indexOf('PITCH')];
     let previous=from;
     function tick() {
         const t = mode==='manual'?offset:Math.min(duration,from+ctx.currentTime-started);
@@ -298,7 +335,7 @@ function schedule(from) {
         const candidates = [];
         for (const {event:e,u} of scanEvents(events,t,previous,mode==='manual',preset==='pluck')) {
             const coordinate = e.a[e.p]+(e.b[e.p]-e.a[e.p])*u;
-            candidates.push({ id:e.id, frequency:frequency(coordinate,box.min[pk],pitch.half,pitch.low) });
+            candidates.push({ id:e.id, frequency:hzAt(coordinate) });
         }
         engine.update(candidates);
         previous=t;
@@ -376,10 +413,89 @@ function editPitch(field, final = false) {
         $(field).setAttribute('aria-invalid','true');
     }
 }
-for (const field of ['half','low','high']) {
-    $(field).oninput = () => editPitch(field);
-    $(field).onchange = () => editPitch(field,true);
+function editAnchor(field, final=false){
+    if(!anchor)return;
+    try{
+        const raw=$(field).value.trim();
+        if(!raw)throw Error('Enter a '+(field==='anchorCoord'?'reference level.':'valid number or note.'));
+        const level=field==='anchorCoord'?Number(raw):anchor.level;
+        const hz=field==='anchorNote'?parsePitch(raw):anchor.hz;
+        const half=field==='half'?Number(raw):anchor.half;
+        const label=field==='anchorNote'?raw:anchor.label;
+        anchor={...calibrate(level,hz,half),label};
+        secondLevel=secondLabel=null;
+        $(field).setAttribute('aria-invalid','false');
+        if(field==='anchorNote')$('secondNote').value=nextPitch(anchor.hz);
+        syncPitch(final ? undefined : field);
+        if(!playing)status('Ready');
+    }catch(e){$(field).setAttribute('aria-invalid','true');if(final){status(e.message);syncPitch();$(field).setAttribute('aria-invalid','false');}}
 }
+for(const field of ['anchorCoord','anchorNote']){
+    $(field).oninput=()=>editAnchor(field);
+    $(field).onchange=()=>editAnchor(field,true);
+}
+for(const field of ['half','low','high']){
+    const edit=final=>field==='half'&&pitchMode==='anchored'?editAnchor(field,final):editPitch(field,final);
+    $(field).oninput=()=>edit(false);
+    $(field).onchange=()=>edit(true);
+}
+for(const [id,value] of [['pitchAnchorMode','anchored'],['pitchAutoMode','auto']]){
+    $(id).onclick=()=>{pitchMode=value;for(const key of ['half','anchorNote','anchorCoord'])$(key).removeAttribute('aria-invalid');syncPitch();};
+}
+function setPitchPick(value){
+    pickMode=value;
+    for(const [id,active] of [['pickRef',value==='reference'],['pickSecond',value==='second']]){
+        $(id).classList.toggle('active',active);$(id).setAttribute('aria-pressed',String(active));
+    }
+    $('pitchPickHint').textContent=value==='reference'
+        ?'Click a line to set its height as the reference.'
+        :'Enter a second pitch, then click its level. The reference stays fixed.';
+}
+$('pickPitch').onclick=()=>{
+    if(!anchor)return;
+    stop(false);
+    $('secondNote').value=secondLevel===null?nextPitch(anchor.hz):secondLabel??pitchName(hzAt(secondLevel));
+    setPitchPick('reference');$('pitchDialog').showModal();refreshRuler();
+};
+$('closePitch').onclick=()=>$('pitchDialog').close();
+$('expandPitchDrawing').onchange=refreshRuler;
+$('pickRef').onclick=()=>setPitchPick('reference');
+$('pickSecond').onclick=()=>setPitchPick('second');
+$('pitchDrawing').addEventListener('pointerup',event=>{
+    if(event.button!==0||!anchor)return;
+    try{
+        const hit=ruler.pick(event);
+        if(!hit)throw Error('Click closer to one of the drawing lines.');
+        if(pickMode==='reference'){
+            anchor={...calibrate(hit.level,anchor.hz,anchor.half),label:anchor.label};
+            secondLevel=secondLabel=null;
+            $('pitchPickHint').textContent='Reference: '+(anchor.label??pitchName(anchor.hz))+' at '+precise(anchor.level)+' '+modelUnits+'.';
+        }else{
+            const hz=parsePitch($('secondNote').value),half=halfFromReferencePoints(anchor.level,anchor.hz,hit.level,hz);
+            anchor={...calibrate(anchor.level,anchor.hz,half),label:anchor.label};
+            secondLevel=hit.level;secondLabel=$('secondNote').value.trim();
+            $('pitchPickHint').textContent='Set: '+precise(half)+' '+modelUnits+' per semitone. Reference unchanged.';
+        }
+        syncPitch();
+    }catch(e){$('pitchPickHint').textContent=e.message;}
+});
+$('auditionRuler').onclick=async()=>{
+    if(!anchor)return;
+    try{
+        const values=[anchor.hz,secondLevel===null?anchor.hz*2**(1/12):hzAt(secondLevel)];
+        await audio();
+        if(values.some(f=>f<16||f>=ctx.sampleRate/2))throw Error('The chosen pitches are outside the audible preview range.');
+        values.forEach((f,i)=>{
+            const voice=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+.015+i*.41;
+            voice.frequency.value=f;voice.connect(gain).connect(master);
+            gain.gain.setValueAtTime(0,t);
+            gain.gain.linearRampToValueAtTime(.30,t+.018);
+            gain.gain.linearRampToValueAtTime(0,t+.34);
+            voice.start(t);voice.stop(t+.36);
+            voice.onended=()=>{voice.disconnect();gain.disconnect();};
+        });
+    }catch(e){$('pitchPickHint').textContent=e.message;}
+};
 $('auto').onclick = () => { pitch = defaultPitch(pitchSpan()); customPitch = false; rebuild(); };
 function editRange(final=false){
     const n=+$('range').value;
@@ -395,7 +511,8 @@ document.querySelectorAll('[data-role]').forEach(select => {
     axisNames.forEach((name,index) => select.add(new Option(name.toUpperCase(),String(index))));
     select.value = String(axes.indexOf(select.dataset.role));
     select.onchange = () => {
-        const previous=axes,previousPitch=pitch,previousDuration=duration,previousBeat=beatUnits;
+        const previous=axes,previousPitch=pitch,previousDuration=duration,previousBeat=beatUnits,oldKey=pitchKey();
+        if(anchor)anchorByAxis.set(oldKey,{anchor,secondLevel,secondLabel});
         axes = swapAssignment(axes,+select.value,select.dataset.role);
         try {
             const nextPitch=customPitch?changePitch(pitch,pitchSpan(),'half',pitch.half):defaultPitch(pitchSpan());
@@ -403,6 +520,9 @@ document.querySelectorAll('[data-role]').forEach(select => {
             if(timeSpan()>0){
                 if(customBeat)nextDuration=durationFromBeat(timeSpan(),beatUnits,bpm);
                 else nextBeat=beatFromDuration(timeSpan(),duration,bpm);
+            }
+            if(anchor&&oldKey!==pitchKey()){
+                const saved=anchorByAxis.get(pitchKey());anchor=saved?.anchor??defaultAnchor(nextPitch);secondLevel=saved?.secondLevel??null;secondLabel=saved?.secondLabel??null;
             }
             pitch=nextPitch;duration=nextDuration;beatUnits=nextBeat;
             rebuild();

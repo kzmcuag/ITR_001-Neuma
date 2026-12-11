@@ -40,7 +40,7 @@ export function changePitch(state,span,field,value){
     return next;
 }
 export function parsePitch(value){
-    const text=String(value).trim(),note=/^([A-Ga-g])([#b]?)(-?\d+)$/.exec(text);
+    const text=String(value).trim().replace(/♭/g,'b').replace(/♯/g,'#'),note=/^([A-Ga-g])([#b]?)(-?\d+)$/.exec(text);
     if(note){const n={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[note[1].toUpperCase()]+(note[2]==='#'?1:note[2]==='b'?-1:0);return 440*2**(((Number(note[3])+1)*12+n-69)/12);}
     return Number(text.replace(/\s*Hz$/i,''));
 }
@@ -53,4 +53,26 @@ export function eventFor(edge,axes,box,duration){
     if(span<=epsilon||Math.abs(a[tk]-b[tk])<=epsilon)return null;
     if(a[tk]>b[tk])[a,b]=[b,a];
     return {start:(a[tk]-box.min[tk])/span*duration,end:(b[tk]-box.min[tk])/span*duration,a,b,p:pk};
+}
+
+// Geometry-space origin and semitone length are independent in anchored mode.
+export function anchoredPitch(min,max,level,hz,half){
+    if(![min,max,level,hz,half].every(Number.isFinite)||max<min||hz<=0||half<=0)
+        throw Error('Enter a valid reference level, note and positive semitone length.');
+    const low=frequency(min,level,half,hz),high=frequency(max,level,half,hz);
+    if(low<.001||high>1e8||!Number.isFinite(low)||!Number.isFinite(high))
+        throw Error('Pitch range is too wide. Increase semitone length or move the reference.');
+    return {level,hz,half,low,high};
+}
+export function halfFromReferencePoints(a,hzA,b,hzB){
+    if(![a,hzA,b,hzB].every(Number.isFinite)||hzA<=0||hzB<=0)
+        throw Error('Enter a valid pitch for the second level.');
+    const steps=12*(Math.log2(hzB)-Math.log2(hzA));
+    if(Math.abs(steps)<1e-8)throw Error('Choose a different pitch for the second level.');
+    const distance=b-a;
+    if(Math.abs(distance)<=Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b))*4)
+        throw Error('Choose a different height on the drawing.');
+    const half=distance/steps;
+    if(!Number.isFinite(half)||half<=0)throw Error('The higher level needs the higher pitch.');
+    return half;
 }
