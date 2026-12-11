@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Neuma v0.4.3</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=0.4.3"></head>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Neuma v0.4.4</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=0.4.4"></head>
 <body>
 <div id="view" class="scanView"></div>
 <button id="settingsToggle" aria-controls="info" aria-expanded="false">[setting]</button>
 <div id="info">
-<strong>NEUMA v0.4.3</strong>
+<strong>NEUMA v0.4.4</strong>
 <section id="performanceControls"><div id="modePanel" role="group" aria-label="Playback controls">
 <div class="transport" role="group" aria-label="Playback">
 <button id="play" aria-label="Play" title="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2 15 8 3 14Z"/></svg></button>
@@ -23,7 +23,12 @@
 <section><div class="sectionTitle">SCALE / SOUND</div>
 <div class="halfScale"><label for="beat">1 beat</label><span>=</span><input id="beat" aria-label="Units per beat" type="number" min="0" step="any"><span id="beatUnits">units</span></div>
 <div class="row"><label for="bpm">BPM</label><input id="bpm" aria-label="BPM" type="number" min="0" step="any" value="60"></div>
-<div class="halfScale"><label for="half">Half tone</label><span>=</span><input id="half" aria-label="Half tone units" type="number" min="0" step="any"><span id="halfUnits">units</span></div>
+<div class="modeToggle pitchModes" role="group" aria-label="Pitch mapping"><button id="pitchAnchorMode" class="active" aria-pressed="true">Anchored</button><button id="pitchAutoMode" aria-pressed="false">Auto range</button></div>
+<div id="anchorControls">
+<div class="referenceRow"><label for="anchorCoord" id="anchorCoordLabel">Level</label><input id="anchorCoord" aria-label="Reference level in model units" type="number" step="any"><span>=</span><input id="anchorNote" aria-label="Reference pitch (note or Hz)" value="D2" spellcheck="false"></div>
+</div>
+<div class="halfScale"><label for="half">1 semitone</label><span>=</span><input id="half" aria-label="Units per semitone" type="number" min="0" step="any"><span id="halfUnits">units</span></div>
+<div id="anchorReadout"><button id="pickPitch" disabled>Pick on drawing</button><div class="small" id="mappedPitchRange" aria-live="polite"></div></div>
 <div class="modeToggle soundPresets" role="group" aria-label="Sound preset"><button id="pluckButton" class="active" aria-pressed="true">Pluck</button><button id="padButton" aria-pressed="false">Pad</button></div>
 <div class="small" id="presetHint">Sine · quick decay</div>
 <div class="row"><label for="volume">Volume</label><input id="volume" aria-label="Volume" type="range" min="0" max="0.5" step="0.01" value="0.12"></div></section>
@@ -34,7 +39,7 @@
 <div class="row"><label for="timeAxis">Time</label><select id="timeAxis" aria-label="Time axis" data-role="TIME"></select></div>
 <div class="row"><label for="pitchAxis">Pitch</label><select id="pitchAxis" aria-label="Pitch axis" data-role="PITCH"></select></div></section>
 <section><div class="sectionTitle">TIME</div><div class="row"><label for="duration">Duration</label><input id="duration" aria-label="Duration minutes and seconds" value="1:00" spellcheck="false"></div><div id="totalBeats" class="small">Total: 60 beats</div></section>
-<section><div class="sectionTitle">PITCH</div><div class="row"><label for="range">Range</label><div class="rangeValue"><input id="range" aria-label="Pitch range in semitones" type="number" min="1" max="96" step="1" value="48"><span>semitones</span></div></div>
+<section id="autoPitchControls" hidden><div class="sectionTitle">PITCH · AUTO RANGE</div><div class="row"><label for="range">Range</label><div class="rangeValue"><input id="range" aria-label="Pitch range in semitones" type="number" min="1" max="96" step="1" value="48"><span>semitones</span></div></div>
 
 <div class="row pitchRow"><label for="low">Minimum</label><input id="low" aria-label="Minimum pitch" spellcheck="false"><span id="lowNote"></span></div>
 <div class="row pitchRow"><label for="high">Maximum</label><input id="high" aria-label="Maximum pitch" spellcheck="false"><span id="highNote"></span></div>
@@ -47,6 +52,17 @@
 </div>
 <div id="manualHint">Drag: Scan · Right drag: Orbit · Wheel: Zoom</div><div id="axesnote"></div><div id="projectName">Instrumentarium</div>
 <dialog id="sampleDialog" aria-labelledby="sampleTitle"><div class="sampleHeader"><span id="sampleTitle">CHOOSE A SAMPLE</span><button id="closeSamples" aria-label="Close samples">×</button></div><div id="sampleGrid"></div></dialog>
+<dialog id="pitchDialog" aria-labelledby="pitchDialogTitle">
+<div class="sampleHeader"><span id="pitchDialogTitle">PITCH RULER</span><button id="closePitch" aria-label="Close pitch ruler">×</button></div>
+<div class="pitchDialogControls">
+<div class="modeToggle" role="group" aria-label="Pick a level"><button id="pickRef" aria-pressed="true" class="active">Pick reference</button><button id="pickSecond" aria-pressed="false">Pick second level</button></div>
+<label class="secondLabel" for="secondNote">Second pitch <input id="secondNote" aria-label="Second pitch (note or Hz)" spellcheck="false"></label>
+<button id="auditionRuler">Listen</button>
+</div>
+<div class="small" id="pitchPickHint" role="status">Click a line to set its height as the reference.</div>
+<canvas id="pitchDrawing" aria-label="Model projected onto the time and pitch axes. Click a line to set its pitch level. The same reference can be typed in Settings." tabindex="0"></canvas>
+<div class="small pitchLegend"><span id="rulerAxes"></span><span id="rulerScale"></span><label><input type="checkbox" id="expandPitchDrawing"> Stretch to fit</label></div>
+</dialog>
 <input hidden id="file" type="file" accept=".glb,.3dm">
-<script type="module" src="app.js?v=0.4.3"></script>
+<script type="module" src="app.js?v=0.4.4"></script>
 </body></html>

@@ -1,4 +1,4 @@
-# Neuma v0.4.3
+# Neuma v0.4.4
 
 Browser instrument mapping the edges of a 3D model to time and pitch.
 
@@ -41,7 +41,15 @@ durationSeconds = numberOfBeats * 60 / BPM
 
 Editing BPM keeps the beat distance fixed. Editing the distance keeps BPM fixed. Both update total Duration and stop/reset playback, as the previous Duration control did. Details still allows a total Duration entry; this recomputes beat distance at the current BPM. An explicitly edited beat distance is retained across axis changes. Before a manual beat-distance edit, axis changes preserve total duration and adjust the distance. Loading a new model recalculates distance in its native units while preserving the current BPM and total Duration. Invalid/nonpositive values and total durations above one hour are rejected.
 
-## Linked pitch controls
+## Anchored pitch and drawing ruler
+
+**Anchored** is the default. At first it sounds like Auto range: the lowest model height is D2 and the model spans 48 semitones, unless the pitch axis is flat. Set a **Reference level** in the model's native units and a **Reference pitch** (e.g. A3). **1 semitone** is the distance to the next pitch. Changing it leaves both the reference level and its pitch fixed. The mapped minimum and maximum are readouts, not inputs.
+
+**Pick on drawing** projects the selected model layers onto the time and pitch axes, at true proportions; **Stretch to fit** is an optional picking aid that does not affect the mapped coordinates. Click a line in **Pick reference** to copy its exact level. For **Pick second level**, enter a second pitch (e.g. B♭3) and click its level; Neuma calculates the distance per semitone without moving the reference. A higher level must have a higher pitch. **Listen** previews the two pitches. Tick lines and labels thin out when the range is too dense.
+
+Changing the pitch axis recalls that axis's reference for the current model; importing a different model resets its calibration. Filtering line lengths or changing tempo does not move the reference. **Auto range** retains the linked range and midpoint controls in Details.
+
+## Auto range: linked pitch controls
 
 Default: **48 semitones**, centered on **D4 = 293.664768 Hz** in musical pitch space:
 
